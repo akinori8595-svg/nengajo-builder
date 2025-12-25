@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>年賀状デザイン・エディター</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        /* 年賀状にふさわしい和風フォントの読み込み */
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Serif+JP:wght@400;700&family=Noto+Sans+JP:wght@400;700&family=Kaisei+Tokumin:wght@400;700&family=Zen+Kurenaido&family=Yuji+Syuku&family=Shippori+Mincho:wght@400;700&family=Klee+One:wght@400;600&family=Sawarabi+Mincho&family=Hina+Mincho&family=Dela+Gothic+One&family=Potta+One&family=Reggae+One&family=RocknRoll+One&display=swap');
+        
+        body {
+            font-family: 'Noto Sans JP', sans-serif;
+            background-color: #f3f4f6;
+        }
+        
+        #canvas-wrapper {
+            position: relative;
+            display: inline-block;
+            z-index: 10;
+        }
+
+        #nengajo-canvas {
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+            background-color: white;
+            max-width: 100%;
+            height: auto;
+            cursor: default;
+        }
+
+        .btn-action {
+            cursor: pointer !important;
+            transition: all 0.2s ease;
+            position: relative;
+            z-index: 50;
+            user-select: none;
+        }
+        .btn-action:hover {
+            transform: translateY(-1px);
+            filter: brightness(1.1);
+        }
+
+        .loader {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #3498db;
+            border-radius: 50%;
+            width: 20px;
+            height: 20px;
+            animation: spin 1s linear infinite;
+            display: inline-block;
+            vertical-align: middle;
+            margin-right: 8px;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        #save-menu {
+            display: none;
+            position: absolute;
+            bottom: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            margin-bottom: 10px;
+            background: white;
+            border: 1px solid #e5e7eb;
+            border-radius: 8px;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+            z-index: 100;
+            width: 200px;
+        }
+        #save-menu.show {
+            display: block;
+        }
+        
+        .history-list::-webkit-scrollbar {
+            width: 4px;
+        }
+        .history-list::-webkit-scrollbar-thumb {
+            background-color: #cbd5e1;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+
+    <div class="max-w-7xl mx-auto">
+        <header class="mb-8 text-center flex flex-col items-center">
+            <h1 class="text-3xl font-bold text-gray-800">年賀状デザイン・エディター</h1>
+            <p class="text-gray-600 mt-2 text-sm">作業内容とAIプロンプト履歴は自動保存されます</p>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+            <!-- 左：キャンバスエリア -->
+            <div class="lg:col-span-7 flex flex-col items-center">
+                <div class="w-full flex justify-between mb-2 gap-2">
+                    <div class="flex gap-2">
+                        <button id="undo-btn" class="btn-action bg-white border border-gray-300 px-3 py-1 rounded text-sm font-bold flex items-center gap-1 hover:bg-gray-50 disabled:opacity-50">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+                            元に戻す
+                        </button>
+                        <button onclick="document.getElementById('import-file-input').click()" class="btn-action bg-white border border-gray-300 px-3 py-1 rounded text-sm font-bold flex items-center gap-1 hover:bg-gray-50">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                            開く
+                        </button>
+                        <input type="file" id="import-file-input" accept=".json" class="hidden" onchange="importProject(event)">
+                    </div>
+                    <span id="status-msg" class="text-xs text-gray-400 self-center font-medium"></span>
+                </div>
+
+                <div id="canvas-container" class="bg-white p-2 rounded-lg shadow-sm">
+                    <div id="canvas-wrapper">
+                        <canvas id="nengajo-canvas" width="1000" height="1480"></canvas>
+                    </div>
+                </div>
+                
+                <div class="mt-6 flex flex-wrap justify-center gap-3 relative">
+                    <div class="relative">
+                        <button id="save-dropdown-btn" class="btn-action bg-blue-600 text-white px-6 py-2.5 rounded-full font-bold hover:bg-blue-700 shadow-md flex items-center gap-2">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                            ファイル保存
+                            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+                        </button>
+                        <div id="save-menu">
+                            <button onclick="downloadImage('image/png', 'nengajo.png')" class="w-full text-left px-4 py-3 text-sm hover:bg-blue-50 border-b flex items-center justify-between">
+                                PNGで保存 <span class="text-[10px] text-gray-400">画像</span>
+                            </button>
+                            <button onclick="downloadImage('image/jpeg', 'nengajo.jpg')" class="w-full text-left px-4 py-3 text-sm hover:bg-blue-50 border-b flex items-center justify-between">
+                                JPEGで保存 <span class="text-[10px] text-gray-400">画像</span>
+                            </button>
+                            <button onclick="exportToPDF()" class="w-full text-left px-4 py-3 text-sm hover:bg-blue-50 border-b flex items-center justify-between">
+                                PDFで保存 <span class="text-[10px] text-gray-400">書類</span>
+                            </button>
+                            <button onclick="exportProject()" class="w-full text-left px-4 py-3 text-sm hover:bg-indigo-50 flex items-center justify-between font-bold text-indigo-600">
+                                編集用データを保存 <span class="text-[10px] text-indigo-400">JSON</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <button onclick="printCanvas()" class="btn-action bg-emerald-600 text-white px-6 py-2.5 rounded-full font-bold hover:bg-emerald-700 shadow-md flex items-center gap-2">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+                        印刷する
+                    </button>
+
+                    <button id="reset-btn" class="btn-action bg-white text-gray-500 px-6 py-2.5 rounded-full font-bold border border-gray-200 hover:bg-gray-50">リセット</button>
+                </div>
+            </div>
+
+            <!-- 右：設定パネル -->
+            <div class="lg:col-span-5 bg-white p-6 rounded-xl shadow-md space-y-6 overflow-y-auto max-h-[85vh]">
+                <!-- プロンプト履歴パネル -->
+                <section>
+                    <div class="flex justify-between items-center border-b pb-2 mb-4">
+                        <h2 class="text-lg font-bold">1. AI画像生成・履歴</h2>
+                    </div>
+                    
+                    <div class="p-4 bg-indigo-50 rounded-lg border border-indigo-100 space-y-4">
+                        <div class="flex justify-between items-center">
+                            <label class="block text-sm font-bold text-indigo-800">生成プロンプト</label>
+                            <img id="ref-preview-img" class="ref-image-preview hidden h-8 w-8 object-cover rounded border border-indigo-200" src="" alt="Ref">
+                        </div>
+                        <textarea id="ai-prompt" placeholder="例：富士山と昇り龍のイラスト、鮮やかな和風水彩画" class="w-full p-2 border rounded text-sm h-24 outline-none focus:ring-2 focus:ring-indigo-400 shadow-sm"></textarea>
+                        
+                        <div class="flex gap-2">
+                            <button id="generate-ai-btn" class="flex-1 bg-indigo-600 text-white py-2.5 rounded-lg font-bold hover:bg-indigo-700 transition flex items-center justify-center shadow-sm">
+                                <span id="btn-loader" class="loader hidden"></span>
+                                <span id="btn-text">画像を生成・追加</span>
+                            </button>
+                            <button id="clear-ai-ref-btn" title="参照画像をクリア" class="hidden px-3 border border-indigo-200 bg-white text-indigo-600 rounded-lg hover:bg-indigo-50">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                            </button>
+                        </div>
+
+                        <div class="pt-2 border-t border-indigo-100">
+                            <span class="text-[10px] font-bold text-indigo-400 block mb-2 uppercase tracking-wider">修正・使用履歴</span>
+                            <div id="prompt-history-list" class="history-list space-y-1.5 max-h-32 overflow-y-auto pr-1">
+                                <p class="text-[11px] text-gray-400 text-center py-2">履歴はありません</p>
+                            </div>
+                        </div>
+
+                        <input type="file" id="file-input" accept="image/*" class="hidden" onchange="handleFileSelect(event)">
+                        <button onclick="document.getElementById('file-input').click()" class="w-full bg-white border border-indigo-200 py-1.5 rounded-lg text-indigo-600 text-xs font-bold hover:bg-indigo-50 transition">
+                            画像をアップロードして追加
+                        </button>
+                    </div>
+                </section>
+
+                <section>
+                    <h2 class="text-lg font-bold border-b pb-2 mb-4">2. レイアウト設定</h2>
+                    <div class="flex gap-4">
+                        <button onclick="setOrientation('portrait')" id="btn-portrait" class="flex-1 py-2 rounded-lg border-2 border-blue-600 bg-blue-50 text-blue-600 font-bold">ハガキ縦</button>
+                        <button onclick="setOrientation('landscape')" id="btn-landscape" class="flex-1 py-2 rounded-lg border-2 border-gray-200 text-gray-500 font-bold">ハガキ横</button>
+                    </div>
+                </section>
+
+                <section class="space-y-4">
+                    <div class="flex justify-between items-center border-b pb-2 mb-2">
+                        <h2 class="text-lg font-bold">3. コンテンツ編集</h2>
+                        <button id="add-text-btn" class="bg-green-600 text-white px-3 py-1 rounded text-xs font-bold flex items-center gap-1 hover:bg-green-700">
+                            + テキスト追加
+                        </button>
+                    </div>
+                    
+                    <div id="text-edit-panel">
+                        <div id="no-selection-msg" class="p-6 text-center border rounded-lg bg-gray-50 text-gray-400 text-sm">
+                            要素を選択して編集
+                        </div>
+                        <div id="active-editor" class="hidden space-y-4 p-4 border-2 border-blue-400 rounded-lg bg-blue-50/50">
+                            <div>
+                                <div class="flex justify-between mb-1">
+                                    <span id="editor-label" class="text-[10px] font-bold text-blue-600 uppercase">内容</span>
+                                    <button onclick="deleteSelectedElement()" class="text-red-500 text-[10px] font-bold">削除</button>
+                                </div>
+                                <textarea id="dynamic-text-input" rows="3" class="w-full p-2 border rounded text-sm outline-none" oninput="updateSelectedTextContent()"></textarea>
+                            </div>
+                            <div id="text-style-controls" class="space-y-4">
+                                <div class="grid grid-cols-2 gap-3">
+                                    <div>
+                                        <label class="text-[10px] font-bold text-gray-500 block mb-1">サイズ</label>
+                                        <input type="number" id="text-size-input" class="w-full p-1 border rounded text-sm" oninput="updateSelectedTextSize()">
+                                    </div>
+                                    <div>
+                                        <label class="text-[10px] font-bold text-gray-500 block mb-1">太字</label>
+                                        <button id="toggle-bold-btn" onclick="toggleSelectedBold()" class="w-full py-1 border rounded text-sm bg-white font-bold">B</button>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-bold text-gray-500 block mb-1">配置</label>
+                                    <div class="flex bg-white rounded border overflow-hidden">
+                                        <button onclick="updateSelectedTextAlign('left')" id="align-left-btn" class="flex-1 py-1.5 hover:bg-gray-100 border-r flex justify-center items-center">
+                                            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="17" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="17" y1="18" x2="3" y2="18"/></svg>
+                                        </button>
+                                        <button onclick="updateSelectedTextAlign('center')" id="align-center-btn" class="flex-1 py-1.5 hover:bg-gray-100 border-r flex justify-center items-center">
+                                            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="10" x2="6" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="18" y1="18" x2="6" y2="18"/></svg>
+                                        </button>
+                                        <button onclick="updateSelectedTextAlign('right')" id="align-right-btn" class="flex-1 py-1.5 hover:bg-gray-100 flex justify-center items-center">
+                                            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" y1="10" x2="7" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="21" y1="18" x2="7" y2="18"/></svg>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="pt-4 border-t space-y-3">
+                        <h3 class="text-sm font-bold text-gray-700">全体フォント</h3>
+                        <select id="font-family-main" onchange="updateCanvas(); saveState();" class="w-full p-2 border rounded text-sm bg-gray-50">
+                            <!-- 年賀状に適した和風フォントに刷新 -->
+                            <option value="'Yuji Syuku'">筆文字・太め (Yuji Syuku)</option>
+                            <option value="'Shippori Mincho'">上品な明朝 (しっぽり明朝)</option>
+                            <option value="'Klee One'">端正な教科書体 (Klee One)</option>
+                            <option value="'Hina Mincho'">情緒ある明朝 (ひな明朝)</option>
+                            <option value="'Sawarabi Mincho'">スタンダード明朝 (さわらび明朝)</option>
+                            <option value="'Zen Kurenaido'">手書き風・細め (Zen Kurenaido)</option>
+                            <option value="'Kaisei Tokumin'">レトロな活字風 (Kaisei Tokumin)</option>
+                            <option value="'Dela Gothic One'">力強い見出し体 (Dela Gothic)</option>
+                            <option value="'RocknRoll One'">ポップな和風 (RocknRoll)</option>
+                            <option value="'Noto Serif JP'">標準セリフ (Noto Serif)</option>
+                        </select>
+                    </div>
+
+                    <div class="space-y-3">
+                        <h3 class="text-sm font-bold text-gray-700">差出人情報</h3>
+                        <div class="space-y-2">
+                            <div class="flex items-center gap-2">
+                                <input type="checkbox" id="show-zip" checked onchange="updateCanvas(); saveState();">
+                                <input type="text" id="input-zip" value="〒154-0023" placeholder="郵便番号" oninput="updateCanvas(); saveState();" class="flex-1 p-2 border rounded text-xs">
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <input type="checkbox" id="show-address" checked onchange="updateCanvas(); saveState();">
+                                <input type="text" id="input-address" value="東京都世田谷区若林1-28-2" placeholder="住所" oninput="updateCanvas(); saveState();" class="flex-1 p-2 border rounded text-xs">
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <input type="checkbox" id="show-name" checked onchange="updateCanvas(); saveState();">
+                                <input type="text" id="input-name" value="山田 太郎" placeholder="氏名" oninput="updateCanvas(); saveState();" class="flex-1 p-2 border rounded text-xs font-bold">
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <input type="checkbox" id="show-email" checked onchange="updateCanvas(); saveState();">
+                                <input type="text" id="input-email" value="yamada@example.com" placeholder="メール" oninput="updateCanvas(); saveState();" class="flex-1 p-2 border rounded text-xs">
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <input type="checkbox" id="show-tel" checked onchange="updateCanvas(); saveState();">
+                                <input type="text" id="input-tel" value="03-1234-5678" placeholder="電話" oninput="updateCanvas(); saveState();" class="flex-1 p-2 border rounded text-xs">
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const apiKey = ""; 
+        const canvas = document.getElementById('nengajo-canvas');
+        const ctx = canvas.getContext('2d');
+        const STORAGE_KEY = 'nengajo_builder_save_v4';
+        
+        let orientation = 'portrait';
+        let elements = [];
+        let selectedElement = null;
+        let isDragging = false;
+        let isResizing = false;
+        let startX, startY;
+        let lastRefBase64 = null; 
+        let promptHistory = [];
+
+        const history = [];
+        const MAX_HISTORY = 20;
+
+        function getCurrentState() {
+            return {
+                orientation,
+                elements: elements.map(el => {
+                    const cleanEl = {...el};
+                    if (el.type === 'image') cleanEl.img = el.img?.src;
+                    return cleanEl;
+                }),
+                lastRefBase64,
+                senderInfo: {
+                    zip: document.getElementById('input-zip').value,
+                    showZip: document.getElementById('show-zip').checked,
+                    address: document.getElementById('input-address').value,
+                    showAddress: document.getElementById('show-address').checked,
+                    name: document.getElementById('input-name').value,
+                    showName: document.getElementById('show-name').checked,
+                    email: document.getElementById('input-email').value,
+                    showEmail: document.getElementById('show-email').checked,
+                    tel: document.getElementById('input-tel').value,
+                    showTel: document.getElementById('show-tel').checked,
+                    mainFont: document.getElementById('font-family-main').value
+                },
+                promptHistory
+            };
+        }
+
+        async function applyState(data) {
+            orientation = data.orientation || 'portrait';
+            lastRefBase64 = data.lastRefBase64;
+            promptHistory = data.promptHistory || [];
+            
+            if (data.senderInfo) {
+                const si = data.senderInfo;
+                document.getElementById('input-zip').value = si.zip || "";
+                document.getElementById('show-zip').checked = si.showZip;
+                document.getElementById('input-address').value = si.address || "";
+                document.getElementById('show-address').checked = si.showAddress;
+                document.getElementById('input-name').value = si.name || "";
+                document.getElementById('show-name').checked = si.showName;
+                document.getElementById('input-email').value = si.email || "";
+                document.getElementById('show-email').checked = si.showEmail !== undefined ? si.showEmail : true;
+                document.getElementById('input-tel').value = si.tel || "";
+                document.getElementById('show-tel').checked = si.showTel !== undefined ? si.showTel : true;
+                document.getElementById('font-family-main').value = si.mainFont || "'Yuji Syuku'";
+            }
+
+            const newElements = [];
+            for (const el of data.elements) {
+                if (el.type === 'image' && el.img) {
+                    try {
+                        const img = await loadImage(el.img);
+                        newElements.push({...el, img});
+                    } catch(e) { console.error("Image restore failed", e); }
+                } else {
+                    newElements.push(el);
+                }
+            }
+            elements = newElements;
+            selectedElement = null;
+            
+            renderPromptHistory();
+            updateUI();
+            setCanvasSize(false);
+            updateCanvas();
+            updateTextEditorUI();
+        }
+
+        function saveState() {
+            const stateData = getCurrentState();
+            const stateStr = JSON.stringify(stateData);
+            if (history.length === 0 || history[history.length-1] !== stateStr) {
+                history.push(stateStr);
+                if (history.length > MAX_HISTORY) history.shift();
+                document.getElementById('undo-btn').disabled = history.length <= 1;
+            }
+            localStorage.setItem(STORAGE_KEY, stateStr);
+            document.getElementById('status-msg').textContent = "保存しました";
+            setTimeout(() => { if(document.getElementById('status-msg').textContent === "保存しました") document.getElementById('status-msg').textContent = ""; }, 1500);
+        }
+
+        async function loadState() {
+            const saved = localStorage.getItem(STORAGE_KEY);
+            if (!saved) return false;
+            try { await applyState(JSON.parse(saved)); return true; } catch (e) { return false; }
+        }
+
+        function exportProject() {
+            const data = getCurrentState();
+            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `nengajo_project.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+
+        function importProject(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = async (e) => {
+                try {
+                    const data = JSON.parse(e.target.result);
+                    await applyState(data);
+                    saveState();
+                } catch (err) { alert("形式を確認してください。"); }
+            };
+            reader.readAsText(file);
+            event.target.value = '';
+        }
+
+        async function undo() {
+            if (history.length <= 1) return;
+            history.pop();
+            const lastState = JSON.parse(history[history.length - 1]);
+            await applyState(lastState);
+        }
+
+        function loadImage(src) {
+            return new Promise((resolve, reject) => {
+                const img = new Image();
+                img.crossOrigin = "anonymous";
+                img.onload = () => resolve(img);
+                img.onerror = () => reject(new Error("Image load failed"));
+                img.src = src;
+            });
+        }
+
+        function setCanvasSize(rescale = true) {
+            const oldW = canvas.width;
+            const oldH = canvas.height;
+            
+            if (orientation === 'portrait') { canvas.width = 1000; canvas.height = 1480; } 
+            else { canvas.width = 1480; canvas.height = 1000; }
+            
+            if (rescale) {
+                const ratioX = canvas.width / oldW;
+                const ratioY = canvas.height / oldH;
+                elements.forEach(el => {
+                    el.x *= ratioX;
+                    el.y *= ratioY;
+                    if (el.type === 'image') {
+                        el.w *= ratioX;
+                        el.h *= ratioY;
+                    }
+                });
+            }
+
+            const btnP = document.getElementById('btn-portrait');
+            const btnL = document.getElementById('btn-landscape');
+            if (orientation === 'portrait') {
+                btnP.classList.add('border-blue-600', 'bg-blue-50', 'text-blue-600');
+                btnP.classList.remove('border-gray-200', 'text-gray-500');
+                btnL.classList.remove('border-blue-600', 'bg-blue-50', 'text-blue-600');
+                btnL.classList.add('border-gray-200', 'text-gray-500');
+            } else {
+                btnL.classList.add('border-blue-600', 'bg-blue-50', 'text-blue-600');
+                btnL.classList.remove('border-gray-200', 'text-gray-500');
+                btnP.classList.remove('border-blue-600', 'bg-blue-50', 'text-blue-600');
+                btnP.classList.add('border-gray-200', 'text-gray-500');
+            }
+        }
+
+        function renderPromptHistory() {
+            const list = document.getElementById('prompt-history-list');
+            if (promptHistory.length === 0) { list.innerHTML = `<p class="text-[11px] text-gray-400 text-center py-2">履歴はありません</p>`; return; }
+            list.innerHTML = promptHistory.map((p, i) => `<button onclick="restorePrompt(${i})" class="w-full text-left p-2 bg-white border border-indigo-100 rounded text-[11px] text-gray-600 truncate hover:bg-indigo-100 transition">${p}</button>`).join('');
+        }
+
+        function restorePrompt(index) {
+            document.getElementById('ai-prompt').value = promptHistory[index];
+        }
+
+        async function generateAIImage() {
+            const prompt = document.getElementById('ai-prompt').value.trim();
+            const btn = document.getElementById('generate-ai-btn');
+            const loader = document.getElementById('btn-loader');
+            const btnText = document.getElementById('btn-text');
+            if (!prompt) return;
+            btn.disabled = true; loader.classList.remove('hidden'); btnText.textContent = "生成中...";
+            try {
+                const payload = {
+                    contents: [{
+                        parts: [
+                            { text: prompt },
+                            ...(lastRefBase64 ? [{ inlineData: { mimeType: "image/png", data: lastRefBase64.split(',')[1] || lastRefBase64 } }] : [])
+                        ]
+                    }],
+                    generationConfig: { responseModalities: ['TEXT', 'IMAGE'] }
+                };
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image-preview:generateContent?key=${apiKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const result = await response.json();
+                const base64Data = result.candidates?.[0]?.content?.parts?.find(p => p.inlineData)?.inlineData?.data;
+                if (base64Data) {
+                    const img = await loadImage(`data:image/png;base64,${base64Data}`);
+                    if (promptHistory[0] !== prompt) { promptHistory.unshift(prompt); if (promptHistory.length > 10) promptHistory.pop(); renderPromptHistory(); }
+                    applyImageToCanvas(img, base64Data);
+                }
+            } catch (error) { console.error(error); } finally { btn.disabled = false; loader.classList.add('hidden'); btnText.textContent = "画像を生成・追加"; }
+        }
+
+        function applyImageToCanvas(img, b64) {
+            const newImageEl = { 
+                id: 'img-' + Date.now(), 
+                type: 'image', 
+                x: 100, 
+                y: 100, 
+                w: 600, 
+                img: img 
+            };
+            newImageEl.h = newImageEl.w * (img.height / img.width);
+            elements.unshift(newImageEl);
+            selectedElement = newImageEl;
+            lastRefBase64 = b64; 
+            updateUI(); 
+            updateTextEditorUI();
+            updateCanvas(); 
+            saveState();
+        }
+
+        function updateUI() {
+            const refPreview = document.getElementById('ref-preview-img');
+            const clearBtn = document.getElementById('clear-ai-ref-btn');
+            if (lastRefBase64) { 
+                refPreview.src = lastRefBase64.startsWith('data:') ? lastRefBase64 : `data:image/png;base64,${lastRefBase64}`; 
+                refPreview.classList.remove('hidden'); clearBtn.classList.remove('hidden'); 
+            } else { 
+                refPreview.classList.add('hidden'); clearBtn.classList.add('hidden'); 
+            }
+        }
+
+        function handleFileSelect(e) {
+            const file = e.target.files[0]; if (!file) return;
+            const reader = new FileReader();
+            reader.onload = async (event) => { const img = await loadImage(event.target.result); applyImageToCanvas(img, event.target.result); };
+            reader.readAsDataURL(file);
+        }
+
+        function resetElements() {
+            elements = [
+                { id: 'title', type: 'text', x: 500, y: 850, text: '初春のお慶びを申し上げます', fontSize: 60, bold: true, align: 'center' },
+                { id: 'body', type: 'text', x: 500, y: 960, text: '旧年中は大変お世話になりました\n本年も変わらぬご交誼を賜りますよう\nよろしくお願い申し上げます', fontSize: 32, bold: false, align: 'center' },
+                { id: 'sender', type: 'sender_group', x: 100, y: 1150, fontSize: 24 }
+            ];
+            lastRefBase64 = null; promptHistory = []; selectedElement = null;
+            renderPromptHistory(); updateUI(); updateCanvas(); saveState();
+        }
+
+        function addNewText() {
+            const newText = { id: 'text-' + Date.now(), type: 'text', x: canvas.width / 2, y: canvas.height / 2, text: '新しいテキスト', fontSize: 40, bold: false, align: 'center' };
+            elements.push(newText); selectedElement = newText;
+            updateTextEditorUI(); updateCanvas(); saveState();
+        }
+
+        function deleteSelectedElement() {
+            // 基本要素以外、または画像であれば削除可能にする
+            if (selectedElement && (selectedElement.type === 'image' || !['title', 'body', 'sender'].includes(selectedElement.id))) { 
+                elements = elements.filter(el => el.id !== selectedElement.id); 
+                selectedElement = null; 
+                updateTextEditorUI(); 
+                updateCanvas(); 
+                saveState(); 
+            }
+        }
+
+        function updateSelectedTextContent() { 
+            if (selectedElement && selectedElement.type === 'text') { 
+                selectedElement.text = document.getElementById('dynamic-text-input').value; updateCanvas(); saveState(); 
+            } 
+        }
+        function updateSelectedTextSize() { 
+            if (selectedElement && (selectedElement.type === 'text' || selectedElement.type === 'sender_group')) { 
+                selectedElement.fontSize = parseInt(document.getElementById('text-size-input').value) || 10; updateCanvas(); saveState(); 
+            } 
+        }
+        function updateSelectedTextAlign(align) { 
+            if (selectedElement && selectedElement.type === 'text') { 
+                selectedElement.align = align; updateTextEditorUI(); updateCanvas(); saveState(); 
+            } 
+        }
+        function toggleSelectedBold() { 
+            if (selectedElement && selectedElement.type === 'text') { 
+                selectedElement.bold = !selectedElement.bold; updateTextEditorUI(); updateCanvas(); saveState(); 
+            } 
+        }
+
+        function updateTextEditorUI() {
+            const noMsg = document.getElementById('no-selection-msg');
+            const editor = document.getElementById('active-editor');
+            const styleControls = document.getElementById('text-style-controls');
+            const input = document.getElementById('dynamic-text-input');
+            const sizeInput = document.getElementById('text-size-input');
+            const boldBtn = document.getElementById('toggle-bold-btn');
+            
+            if (selectedElement) {
+                noMsg.classList.add('hidden'); editor.classList.remove('hidden');
+                if (selectedElement.type === 'text') {
+                    input.disabled = false;
+                    input.value = selectedElement.text; 
+                    sizeInput.value = Math.round(selectedElement.fontSize); 
+                    styleControls.classList.remove('hidden');
+                    boldBtn.classList.toggle('bg-blue-600', selectedElement.bold); 
+                    boldBtn.classList.toggle('text-white', selectedElement.bold);
+                } else if (selectedElement.type === 'sender_group') {
+                    input.disabled = true;
+                    input.value = "(差出人情報を編集するには下のパネルを使用してください)";
+                    sizeInput.value = Math.round(selectedElement.fontSize);
+                    styleControls.classList.remove('hidden');
+                } else if (selectedElement.type === 'image') {
+                    input.disabled = true;
+                    input.value = "(画像を選択中)"; 
+                    styleControls.classList.add('hidden'); 
+                }
+            } else { 
+                noMsg.classList.remove('hidden'); editor.classList.add('hidden'); 
+            }
+        }
+
+        function getMousePos(e) {
+            const rect = canvas.getBoundingClientRect();
+            return { x: (e.clientX - rect.left) * (canvas.width / rect.width), y: (e.clientY - rect.top) * (canvas.height / rect.height) };
+        }
+
+        function onMouseDown(e) {
+            const pos = getMousePos(e); let found = null;
+            for (let i = elements.length - 1; i >= 0; i--) {
+                const el = elements[i]; 
+                const bounds = getElementBounds(el);
+                if (selectedElement && selectedElement.id === el.id) {
+                    const handleX = bounds.x + bounds.w; const handleY = bounds.y + bounds.h;
+                    if (pos.x > handleX - 15 && pos.x < handleX + 30 && pos.y > handleY - 15 && pos.y < handleY + 30) {
+                        isResizing = true; startX = pos.x; startY = pos.y; return;
+                    }
+                }
+                if (pos.x > bounds.x && pos.x < bounds.x + bounds.w && pos.y > bounds.y && pos.y < bounds.y + bounds.h) { 
+                    found = el; 
+                    break; 
+                }
+            }
+            selectedElement = found;
+            if (found) { isDragging = true; startX = pos.x - found.x; startY = pos.y - found.y; }
+            updateTextEditorUI(); updateCanvas();
+        }
+
+        function onMouseMove(e) {
+            if (!selectedElement) return;
+            const pos = getMousePos(e);
+            if (isDragging) { selectedElement.x = pos.x - startX; selectedElement.y = pos.y - startY; } 
+            else if (isResizing) {
+                const dx = pos.x - startX;
+                if (selectedElement.type === 'image') {
+                    selectedElement.w = Math.max(50, selectedElement.w + dx);
+                    if (selectedElement.img) selectedElement.h = selectedElement.w * (selectedElement.img.height / selectedElement.img.width);
+                } else { 
+                    selectedElement.fontSize = Math.max(10, selectedElement.fontSize + dx * 0.5); 
+                }
+                startX = pos.x; startY = pos.y;
+            }
+            updateCanvas();
+        }
+
+        function getElementBounds(el) {
+            const font = document.getElementById('font-family-main').value;
+            if (el.type === 'image') return { x: el.x, y: el.y, w: el.w, h: el.h };
+            if (el.type === 'text') {
+                ctx.save();
+                ctx.font = `${el.bold ? 'bold ' : ''}${el.fontSize}px ${font}`;
+                const lines = el.text.split('\n');
+                let maxW = 0; lines.forEach(l => maxW = Math.max(maxW, ctx.measureText(l).width));
+                const h = lines.length * el.fontSize * 1.2;
+                let x = el.x; if (el.align === 'center') x -= maxW / 2; else if (el.align === 'right') x -= maxW;
+                ctx.restore();
+                return { x, y: el.y - el.fontSize, w: maxW, h };
+            }
+            if (el.type === 'sender_group') {
+                const fontSize = el.fontSize || 24;
+                let linesCount = 0;
+                if (document.getElementById('show-zip').checked) linesCount += 1;
+                if (document.getElementById('show-address').checked) linesCount += 1;
+                if (document.getElementById('show-name').checked) linesCount += 1.5;
+                if (document.getElementById('show-email').checked) linesCount += 1;
+                if (document.getElementById('show-tel').checked) linesCount += 1;
+                const height = linesCount * fontSize * 1.5;
+                return { x: el.x, y: el.y - 30, w: 450 * (fontSize/24), h: height };
+            }
+            return { x: 0, y: 0, w: 0, h: 0 };
+        }
+
+        function updateCanvas() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = "white"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+            const globalFont = document.getElementById('font-family-main').value;
+            elements.forEach(el => {
+                ctx.save();
+                if (el.type === 'image' && el.img) { ctx.drawImage(el.img, el.x, el.y, el.w, el.h); } 
+                else if (el.type === 'text') {
+                    ctx.fillStyle = "#333"; 
+                    ctx.textAlign = el.align || "left"; 
+                    ctx.font = `${el.bold ? 'bold ' : ''}${el.fontSize}px ${globalFont}`;
+                    el.text.split('\n').forEach((line, i) => { ctx.fillText(line, el.x, el.y + i * el.fontSize * 1.2); });
+                } else if (el.type === 'sender_group') {
+                    ctx.fillStyle = "#444"; 
+                    ctx.textAlign = "left";
+                    let cy = el.y;
+                    const fontSize = el.fontSize || 24;
+                    if (document.getElementById('show-zip').checked) { ctx.font = `${fontSize * 0.8}px sans-serif`; ctx.fillText(document.getElementById('input-zip').value, el.x, cy); cy += fontSize * 1.3; }
+                    if (document.getElementById('show-address').checked) { ctx.font = `${fontSize * 0.8}px sans-serif`; ctx.fillText(document.getElementById('input-address').value, el.x, cy); cy += fontSize * 1.3; }
+                    if (document.getElementById('show-name').checked) { ctx.font = `bold ${fontSize * 1.5}px ${globalFont}`; ctx.fillText(document.getElementById('input-name').value, el.x, cy + 10); cy += fontSize * 1.8; }
+                    if (document.getElementById('show-email').checked) { ctx.font = `${fontSize * 0.7}px sans-serif`; ctx.fillText(document.getElementById('input-email').value, el.x, cy); cy += fontSize * 1.0; }
+                    if (document.getElementById('show-tel').checked) { ctx.font = `${fontSize * 0.7}px sans-serif`; ctx.fillText(document.getElementById('input-tel').value, el.x, cy); }
+                }
+                if (selectedElement && selectedElement.id === el.id) {
+                    const b = getElementBounds(el);
+                    ctx.strokeStyle = "#3b82f6"; ctx.lineWidth = 2; 
+                    ctx.strokeRect(b.x - 4, b.y - 4, b.w + 8, b.h + 8);
+                    ctx.fillStyle = "#3b82f6"; ctx.fillRect(b.x + b.w, b.y + b.h, 15, 15);
+                }
+                ctx.restore();
+            });
+        }
+
+        function setOrientation(o) { orientation = o; setCanvasSize(); updateCanvas(); saveState(); }
+        function downloadImage(mime, filename) { selectedElement = null; updateCanvas(); const link = document.createElement('a'); link.download = filename; link.href = canvas.toDataURL(mime, 0.92); link.click(); }
+        function exportToPDF() { selectedElement = null; updateCanvas(); const { jsPDF } = window.jspdf; const pdf = new jsPDF({ orientation: orientation === 'portrait' ? 'p' : 'l', unit: 'mm', format: [100, 148] }); pdf.addImage(canvas.toDataURL('image/jpeg', 1.0), 'JPEG', 0, 0, orientation === 'portrait' ? 100 : 148, orientation === 'portrait' ? 148 : 100); pdf.save('nengajo.pdf'); }
+        function printCanvas() { selectedElement = null; updateCanvas(); const dataUrl = canvas.toDataURL('image/png'); const printWindow = window.open('', '_blank'); const style = `<style>@page { size: 100mm 148mm ${orientation === 'portrait' ? 'portrait' : 'landscape'}; margin: 0; } body { margin: 0; padding: 0; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; } img { width: 100%; height: 100%; object-fit: contain; }</style>`; printWindow.document.write(`<html><head>${style}</head><body><img src="${dataUrl}" onload="window.print(); window.close();"></body></html>`); printWindow.document.close(); }
+
+        window.onload = async () => {
+            setCanvasSize(false);
+            const restored = await loadState();
+            if (!restored) resetElements();
+            canvas.addEventListener('mousedown', onMouseDown);
+            window.addEventListener('mousemove', onMouseMove);
+            window.addEventListener('mouseup', () => { if (isDragging || isResizing) { saveState(); isDragging = false; isResizing = false; } });
+            document.getElementById('save-dropdown-btn').onclick = (e) => { e.stopPropagation(); document.getElementById('save-menu').classList.toggle('show'); };
+            window.onclick = () => document.getElementById('save-menu').classList.remove('show');
+            document.getElementById('generate-ai-btn').onclick = generateAIImage;
+            document.getElementById('undo-btn').onclick = undo;
+            document.getElementById('add-text-btn').onclick = addNewText;
+            document.getElementById('clear-ai-ref-btn').onclick = () => { lastRefBase64 = null; updateUI(); saveState(); };
+            document.getElementById('reset-btn').onclick = resetElements;
+            updateCanvas();
+        };
+    </script>
+</body>
+</html>
